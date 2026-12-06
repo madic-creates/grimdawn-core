@@ -399,6 +399,17 @@ describe.skipIf(!haveGameInstall())(`game database (${haveGameInstall() ? 'live'
     expect(db.getSkill('records/skills/playerclass03/pets/pet_hellhound_a02.dbr')).toBeUndefined();
   });
 
+  it('indexes every pet bonus an item or skill points at, even under pets/', { timeout: BUILD_TIMEOUT }, async () => {
+    // Zantarin's Mantle files its pet half under itemskills/pets/; Bysmiel's
+    // Bonds reaches its own through `petBonusName`, read per rank.
+    const db = await gameDb();
+    const mantle = db.getItem('records/items/gearshoulders/b022b_shoulder.dbr');
+    const bonus = mantle?.stats['petBonusName'];
+    expect(typeof bonus === 'string' && db.getSkill(bonus)?.stats['offensiveTotalDamageModifier']).toBeGreaterThan(0);
+    const bonds = db.getSkill('records/skills/playerclass03/bondsofbysmiel1_petbonus.dbr');
+    expect(Array.isArray(bonds?.stats['characterLifeModifier'])).toBe(true);
+  });
+
   it('derives the attribute damage rates from the combat formulas record', { timeout: BUILD_TIMEOUT }, async () => {
     // The rates come out of equation strings (`physicalDamageDV*((dexterityDV/245)+1)`),
     // evaluated rather than hardcoded — this is what retired the "engine-side,

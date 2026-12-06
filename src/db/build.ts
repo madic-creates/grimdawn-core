@@ -31,7 +31,7 @@ import {
 } from './types.js';
 
 /** Bump when the shape below changes so stale caches rebuild instead of misreading. */
-export const DB_SCHEMA_VERSION = 16;
+export const DB_SCHEMA_VERSION = 17;
 
 export interface NormalizedDb {
   schemaVersion: number;
@@ -369,6 +369,8 @@ const SKILL_CLASS_BAR = /\/_classtraining_[^/]*\.dbr$/i;
  * scaling table and account for four fifths of the skill bytes on their own.
  */
 const PET_SKILL_PATH = /\/pets\//;
+/** Pet bonus records: every `petBonusName` target in the game is named `*petbonus*`. */
+const PET_BONUS_PATH = /petbonus/i;
 /** …and `SkillTree`, which is an ordered list of buttons with no stats at all. */
 // Summon skills (`Skill_TargetedSpawnPet`, `Skill_SpawnPet`) and their pet
 // modifiers live in the mastery tree, not under `pets/`, and are indexed so a
@@ -763,6 +765,11 @@ export function buildDb(input: BuildInput): NormalizedDb {
       if (!SKILL_REFERENCE_KEYS.test(key)) continue;
       if (typeof value === 'string' && value.startsWith('records/skills/')) referencedSkills.add(value);
     }
+    // A pet bonus is a stat block applied to every pet, and an item may file it
+    // outside records/skills/ (the Bindings of Bysmiel completion bonuses sit
+    // under lootaffixes/), so it is collected by key rather than by prefix.
+    const petBonus = str(rec, 'petBonusName');
+    if (petBonus) referencedSkills.add(petBonus);
 
     if (cls === AFFIX_CLASS) {
       // Crafting-bonus affixes have no `lootRandomizerName` at all — the game
@@ -979,13 +986,23 @@ function buildSkills(
   const inScope = (path: string): boolean =>
     !PET_SKILL_PATH.test(path) && !UNINDEXED_SKILL_CLASS.test(skillNames[path]?.[1] ?? '');
 
-  const wanted = new Set<string>([...referenced].filter(inScope));
+  // Pet bonus records are small stat blocks (`+% damage`, `+% health` for every
+  // pet), indexed even when filed under a `pets/` folder — a pet build's gear
+  // is judged by them. The pets' own scaling records stay out.
+  const isPetBonus = (path: string): boolean => PET_BONUS_PATH.test(path);
+  const wanted = new Set<string>([...referenced].filter((p) => inScope(p) || isPetBonus(p)));
   for (const path of Object.keys(skillNames)) {
     if (DEEP_SKILL_PREFIX.test(path) && inScope(path)) wanted.add(path);
   }
-  for (const path of [...wanted]) {
-    const buff = str(records.get(path), 'buffSkillName');
+  // One hop to a toggle's buff record, and from any indexed skill (or its buff)
+  // to the pet bonus it grants — Bysmiel's Bonds and item-granted skills carry
+  // their pet half that way. A Set grows while iterated, so both hops chain.
+  for (const path of wanted) {
+    const rec = records.get(path);
+    const buff = str(rec, 'buffSkillName');
     if (buff) wanted.add(buff);
+    const petBonus = str(rec, 'petBonusName');
+    if (petBonus) wanted.add(petBonus);
   }
 
   const skills: Record<string, DbSkill> = {};
